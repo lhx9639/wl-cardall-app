@@ -1,0 +1,73 @@
+name: Build WL CardAll PRO APK
+
+on:
+  push:
+    branches: [ "*" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Unzip Project And Apply JS Updates
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            mkdir -p project_src
+            unzip -oq "$ZIP_FILE" -d project_src
+          fi
+          ASSETS_DIR=$(find . -type d -path "*/src/main/assets" | head -n 1)
+          if [ -f "wl_inventory_pro.js" ] && [ -n "$ASSETS_DIR" ]; then
+            cp -f "wl_inventory_pro.js" "$ASSETS_DIR/wl_inventory_pro.js"
+          fi
+          GRADLE_APP=$(find . -name "build.gradle.kts" -path "*/app/*" | head -n 1)
+          if [ -n "$GRADLE_APP" ]; then
+            NEW_CODE=$((10 + GITHUB_RUN_NUMBER))
+            sed -i "s/versionCode = 10/versionCode = $NEW_CODE/" "$GRADLE_APP"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Prepare Android SDK
+        run: |
+          set +o pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
+          yes | "$SDKMGR" --licenses > /dev/null || true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Signed Release APK
+        run: |
+          PROJ_FILE=$(find . -maxdepth 3 -name 'settings.gradle.kts' | head -n 1)
+          if [ -z "$PROJ_FILE" ]; then
+            echo "找不到 settings.gradle.kts，請確認已上傳 WlCardAllProApp_Project.zip！"
+            exit 1
+          fi
+          PROJ_DIR=$(dirname "$PROJ_FILE")
+          echo "sdk.dir=$ANDROID_HOME" > "$PROJ_DIR/local.properties"
+          cd "$PROJ_DIR"
+          gradle assembleRelease --no-daemon --stacktrace
+          mkdir -p "$GITHUB_WORKSPACE/apk_out"
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/apk_out/WL_CARD_ALL_PRO_v1.0.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WL-CardAll-PRO-APK
+          path: apk_out/WL_CARD_ALL_PRO_v1.0.apk
+          if-no-files-found: error
